@@ -215,8 +215,9 @@ def test_wildfire_allocations_filter_causation_and_split_multi_fire_rows() -> No
     ]
 
     assert yearly_wildfire_amounts(rows, item_type="Cost") == [
-        {"Year": "2021", "Wildfire": "Fire A", "Amount": 60.0, "Year total": 120.0},
-        {"Year": "2021", "Wildfire": "Fire B", "Amount": 60.0, "Year total": 120.0},
+        {"Year": str(year), "Wildfire": fire, "Amount": 20.0, "Year total": 40.0}
+        for year in (2021, 2022, 2023)
+        for fire in ("Fire A", "Fire B")
     ]
     assert yearly_wildfire_amounts(rows, item_type="Aid") == [
         {"Year": "2020", "Wildfire": "Fire A", "Amount": 30.0, "Year total": 30.0}
@@ -226,6 +227,22 @@ def test_wildfire_allocations_filter_causation_and_split_multi_fire_rows() -> No
         {"Wildfire": "Fire B", "Amount": 80.0, "Total": 140.0},
     ]
     assert case_study_wildfire_names(rows) == ["Fire A", "Fire B"]
+
+
+@pytest.mark.parametrize("item_type", ["Cost", "Aid"])
+def test_yearly_allocation_uses_exact_uploaded_fiscal_years(item_type: str) -> None:
+    stored = _row(
+        item_type=item_type,
+        start_year=2020,
+        end_year=2022,
+        inflation_adjusted_cost=120.0,
+        extra_fields_json=json.dumps({"Fiscal Years Incurred": "2020, 2022"}),
+    )
+    amounts = yearly_wildfire_amounts([stored], item_type=item_type)
+    assert [(amount["Year"], amount["Amount"]) for amount in amounts] == [
+        ("2020", 60.0), ("2022", 60.0),
+    ]
+    assert sum(float(amount["Amount"]) for amount in amounts) == 120.0
 
 
 def test_source_name_maps_to_case_studies_pdf() -> None:
@@ -280,6 +297,24 @@ def test_non_finite_costs_are_rejected() -> None:
         parse_case_study_csv(b"Years Incurred,Cost\n2020,nan\n")
 
 
+@pytest.mark.parametrize(
+    ("amounts", "column"),
+    [(b",100", "Raw Value"), (b"100, ", "Inflation-Adjusted Value")],
+)
+def test_blank_amount_is_rejected_even_if_other_amount_is_present(
+    amounts: bytes, column: str,
+) -> None:
+    csv_data = b"Years Incurred,Raw Value,Inflation-Adjusted Value\n2020," + amounts
+    with pytest.raises(CaseStudyCSVError, match=f"Row 2: .*{column}.*required"):
+        parse_case_study_csv(csv_data)
+
+
+def test_cost_with_part_of_its_year_list_outside_the_study_is_rejected() -> None:
+    csv_data = b'Fiscal Years Incurred,Cost\n"2020, 2023",100\n'
+    with pytest.raises(CaseStudyCSVError, match="Row 2: .*outside the study interval"):
+        parse_case_study_csv(csv_data, study_years=range(2020, 2023))
+
+
 def _source_csv(source: str) -> bytes:
     return f'Years Incurred,Cost,Source\n2014,100,"{source}"\n'.encode("utf-8")
 
@@ -315,6 +350,17 @@ def test_source_paths_and_links_resolve_to_link_targets() -> None:
     assert source_pdf_references("Pateros_Report 2014, https://example.org/a/b.pdf") == [
         ("Pateros_Report 2014", "case_studies/Pateros/Pateros_Report_2014.pdf"),
         ("https://example.org/a/b.pdf", "https://example.org/a/b.pdf"),
+    ]
+
+
+def test_labeled_source_links_preserve_commas_and_nested_parentheses() -> None:
+    url = "https://example.org/Snapshots(1)/reports?years=2013,2014&note=(a(b))"
+    source = f"Pateros_Report 2014, [Revenue, 2013–14]({url}), [Budget](https://example.org/budget)"
+    assert parse_case_study_csv(_source_csv(source))[0].source == source
+    assert source_pdf_references(source) == [
+        ("Pateros_Report 2014", "case_studies/Pateros/Pateros_Report_2014.pdf"),
+        ("Revenue, 2013–14", url),
+        ("Budget", "https://example.org/budget"),
     ]
 
 

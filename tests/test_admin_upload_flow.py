@@ -38,10 +38,19 @@ def sample_app(tmp_path: Path, monkeypatch) -> AppTest:
 
 
 def _upload(app: AppTest, data: bytes) -> None:
-    app.get("file_uploader")[0].upload("case_study.csv", data, "text/csv")
+    next(
+        widget for widget in app.file_uploader if widget.label == "Case-study CSV"
+    ).upload("case_study.csv", data, "text/csv")
     next(
         button for button in app.button if button.label.startswith("Replace case-study")
     ).click().run()
+
+
+def _upload_master(app: AppTest, data: bytes) -> None:
+    next(
+        widget for widget in app.file_uploader if widget.label == "Master_Data_Sheet CSV"
+    ).upload("Master_Data_Sheet.csv", data, "text/csv")
+    next(button for button in app.button if button.label == "Save master data").click().run()
 
 
 def test_dashboard_renders_on_sample_data(sample_app: AppTest) -> None:
@@ -66,13 +75,26 @@ def test_upload_for_new_utility_appears_without_restart(sample_app: AppTest) -> 
 
     sample_app.session_state["admin_mode"] = True
     sample_app.run()
+    utility_select = sample_app.selectbox(key="admin_case_study_utility")
+    utility_select.select(next(option for option in utility_select.options if "Foothills" in option)).run()
+    _upload(sample_app, SAMPLE_CSV.read_bytes())
+    assert "Upload Master_Data_Sheet" in sample_app.error[0].value
+
+    _upload_master(
+        sample_app,
+        b"Case Study ID,Utility Name,State,Utility Type,Pre-Fire Annual Water Revenue (2026 USD),"
+        b"Pre-Fire Annual Total Revenue for Entity (2026 USD),Pre-Fire Operating Revenue Source,"
+        b"Time Interval Studied (Start),Time Interval Studied (End)\n"
+        b"EWEB_W,Eugene Water & Electric Board,OR,Water,48213000,396178000,"
+        b"EWEB_Report_2019,2019,2025\n",
+    )
+    assert not sample_app.exception
+    assert not sample_app.error
+    master_select = sample_app.selectbox(key="admin_case_study_master_entry")
+    master_select.select(master_select.options[0]).run()
     sample_app.radio(key="admin_case_study_location_mode").set_value(
         "Enter coordinates (utility not on file)"
     ).run()
-    sample_app.text_input(key="admin_case_study_custom_name").set_value(
-        "Eugene Water & Electric Board"
-    )
-    sample_app.selectbox(key="admin_case_study_custom_state").set_value("OR")
     sample_app.number_input(key="admin_case_study_latitude").set_value(44.0521)
     sample_app.number_input(key="admin_case_study_longitude").set_value(-123.0868)
     sample_app.run()
@@ -93,6 +115,14 @@ def test_upload_for_new_utility_appears_without_restart(sample_app: AppTest) -> 
     assert not sample_app.exception
     # Sum of the six inflation-adjusted Cost rows in the sample spreadsheet.
     assert sample_app.metric[0].value == "$22,144,000"
+    metrics = {metric.label: metric.value for metric in sample_app.metric}
+    assert metrics["Pre-Fire Annual Water Revenue (2026 USD)"] == "$48,213,000"
+    assert metrics["Pre-Fire Annual Total Revenue for Entity (2026 USD)"] == "$396,178,000"
+    assert metrics["Total Wildfire Aid Received (2026 USD)"] == "$1,315,000"
+    assert any(
+        "Revenue Sources" in node.value and "EWEB_Report_2019.pdf" in node.value
+        for node in sample_app.caption
+    )
 
 
 def test_failed_storage_write_shows_an_error_instead_of_crashing(
@@ -228,11 +258,16 @@ def test_coordinates_for_a_mapped_utility_are_refused_with_a_message(
 ) -> None:
     sample_app.session_state["admin_mode"] = True
     sample_app.run()
+    _upload_master(
+        sample_app,
+        b"Case Study ID,Utility Name,State,Time Interval Studied (Start),Time Interval Studied (End)\n"
+        b"DW,Denver Water,CO,2019,2025\n",
+    )
+    master_select = sample_app.selectbox(key="admin_case_study_master_entry")
+    master_select.select(master_select.options[0]).run()
     sample_app.radio(key="admin_case_study_location_mode").set_value(
         "Enter coordinates (utility not on file)"
     ).run()
-    sample_app.text_input(key="admin_case_study_custom_name").set_value("Denver Water")
-    sample_app.selectbox(key="admin_case_study_custom_state").set_value("CO")
     sample_app.number_input(key="admin_case_study_latitude").set_value(39.7)
     sample_app.number_input(key="admin_case_study_longitude").set_value(-105.0)
     sample_app.run()

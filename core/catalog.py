@@ -11,6 +11,11 @@ from threading import Lock
 
 import duckdb
 
+from core.case_study_master import (
+    CASE_STUDY_MASTER_TABLE,
+    US_STATE_ABBREVIATIONS,
+    CaseStudyMasterEntry,
+)
 from core.manual_utilities import (
     DENVER_WATER_ID,
     DENVER_WATER_LATITUDE,
@@ -606,13 +611,18 @@ class Catalog:
             if self._column_exists("case_study_costs", "extra_fields_json")
             else "''"
         )
+        master_case_study_id = (
+            "master_case_study_id"
+            if self._column_exists("case_study_costs", "master_case_study_id")
+            else "NULL"
+        )
         rows = self._conn.execute(
             f"""
             SELECT
                 utility_id, item_type, start_year, end_year,
                 description, raw_cost, inflation_adjusted_cost,
                 contributing_fires, source, method, {degree_of_causation},
-                description_and_notes, {extra_fields_json}
+                description_and_notes, {extra_fields_json}, {master_case_study_id}
             FROM {self._table("case_study_costs")}
             WHERE utility_id = ?
             ORDER BY start_year, end_year, item_type, description
@@ -620,6 +630,35 @@ class Catalog:
             [utility_id],
         ).fetchall()
         return [CaseStudyCost(*row) for row in rows]
+
+    def list_case_study_master(self) -> list[CaseStudyMasterEntry]:
+        """Return master entries available to link to an upload."""
+        table = CASE_STUDY_MASTER_TABLE
+        if not self._storage.exists(f"tables/{table}.parquet"):
+            return []
+        rows = self._conn.execute(
+            f"""
+            SELECT case_study_id, utility_name, state, pre_fire_revenue, fields_json
+            FROM {self._table(table)}
+            ORDER BY case_study_id
+            """
+        ).fetchall()
+        return [CaseStudyMasterEntry(*row) for row in rows]
+
+    def case_study_master_links(self) -> dict[str, str]:
+        """Return the utility ID attached to each published master case study."""
+        table = "case_study_costs"
+        if not self._storage.exists(f"tables/{table}.parquet") or not self._column_exists(
+            table, "master_case_study_id"
+        ):
+            return {}
+        return dict(self._conn.execute(
+            f"""
+            SELECT DISTINCT master_case_study_id, utility_id
+            FROM {self._table(table)}
+            WHERE master_case_study_id IS NOT NULL
+            """
+        ).fetchall())
 
     def list_case_studies(self) -> list[CaseStudy]:
         """List utilities that have uploaded case-study CSV rows."""
@@ -634,8 +673,18 @@ class Catalog:
             """
             ).fetchall()
         }
+        master_links = self.case_study_master_links()
+        master_states = {
+            master_links[entry.case_study_id]: entry.state
+            for entry in self.list_case_study_master()
+            if entry.case_study_id in master_links and entry.state in US_STATE_ABBREVIATIONS
+        } if master_links else {}
         case_studies = [
-            CaseStudy(utility.utility_id, utility.name, utility.state)
+            CaseStudy(
+                utility.utility_id,
+                utility.name,
+                master_states.get(utility.utility_id, utility.state),
+            )
             for utility in self.list_utilities()
             if utility.utility_id in utility_ids
         ]

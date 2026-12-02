@@ -170,7 +170,7 @@ def _build_map_groups(
 
     if source_locations:
         source_group = folium.FeatureGroup(
-            name=f"Surface water points ({len(source_locations)})"
+            name=f"Surface Water Points ({len(source_locations)})"
         )
         for source in source_locations:
             folium.CircleMarker(
@@ -256,7 +256,7 @@ def _render_linked_utility_map_table(
 
     with slots.panel:
         if utilities:
-            st.subheader("Source-water areas")
+            st.subheader("Source-Water Areas")
             table_rows = [
                 {
                     "_utility_id": utility.utility_id,
@@ -340,7 +340,7 @@ def _render_linked_utility_map_table(
                     )
                     st.rerun()
         if show_california_categories:
-            st.subheader("Utility service areas")
+            st.subheader("Utility Service Areas")
             if service_areas:
                 st.dataframe(
                     [
@@ -353,7 +353,7 @@ def _render_linked_utility_map_table(
             else:
                 st.caption("No utility service areas overlapped this wildfire.")
 
-            st.subheader("Surface water points")
+            st.subheader("Surface Water Points")
             if source_locations:
                 st.dataframe(
                     [
@@ -385,7 +385,7 @@ def render_fire_view(
 ) -> None:
     """Render the 'select a wildfire -> overlapping utilities' view."""
     with slots.controls:
-        st.subheader("Water utility areas and sources overlapped by a wildfire")
+        st.subheader("Water Utility Areas and Sources Overlapped by a Wildfire")
 
         wildfire_states = sorted(
             {wildfire.state for wildfire in wildfires if wildfire.state}
@@ -398,11 +398,11 @@ def render_fire_view(
         state_col, min_acres_col, max_acres_col, unknown_col = st.columns([2, 2, 2, 1.5])
         with state_col:
             wildfire_state_filter = st.selectbox(
-                "Wildfire state", ["All"] + wildfire_states, index=0
+                "Wildfire State", ["All"] + wildfire_states, index=0
             )
         with min_acres_col:
             min_acres = st.number_input(
-                "Minimum burned acres",
+                "Minimum Burned Acres",
                 min_value=0,
                 max_value=max_available_acres,
                 value=0,
@@ -410,14 +410,14 @@ def render_fire_view(
             )
         with max_acres_col:
             max_acres = st.number_input(
-                "Maximum burned acres",
+                "Maximum Burned Acres",
                 min_value=0,
                 max_value=max_available_acres,
                 value=max_available_acres,
                 step=100,
             )
         with unknown_col:
-            include_unknown_acres = st.checkbox("Include unknown acreage", value=True)
+            include_unknown_acres = st.checkbox("Include Unknown Acreage", value=True)
 
         if min_acres > max_acres:
             st.warning("Minimum burned acres must not exceed maximum burned acres.")
@@ -478,7 +478,7 @@ def render_fire_view(
                 else "unknown"
             )
             st.markdown(
-                f"### {summary.name}\nIgnition year **{year_text}** · {summary.state}"
+                f"### {summary.name}\nIgnition Year **{year_text}** · {summary.state}"
             )
         with acreage_col:
             acreage_text = (
@@ -486,7 +486,7 @@ def render_fire_view(
                 if summary.acres is not None
                 else "Not available"
             )
-            st.metric("Total burned area", acreage_text)
+            st.metric("Total Burned Area", acreage_text)
 
     fire_geojson = catalog.get_geojson("wildfires", wildfire_id, simplify_tolerance=0.0)
     utilities = catalog.list_intersecting_utilities(wildfire_id)
