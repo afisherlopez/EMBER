@@ -128,7 +128,7 @@ from core.app.map_view import (
 )
 from core.app.admin_view import admin_password_is_configured, admin_password_matches, render_admin_view
 from core.app.case_study_view import render_case_study_view
-from core.app.economic_impact import render_economic_impact_data
+from core.app.economic_impact import render_economic_impact_data, render_master_revenue
 from core.app.fire_view import render_fire_view
 from core.app.general_insights import render_general_insights
 from core.app.selector_controls import render_case_study_selector
@@ -151,7 +151,7 @@ st.set_page_config(page_title="EMBER", layout="wide")
 
 # Increment when the cached Catalog interface changes so Streamlit does not reuse
 # an instance created from an older hot-reloaded class definition.
-CATALOG_CACHE_VERSION = 4
+CATALOG_CACHE_VERSION = 6
 _LOADING_FACTS = (
     "Did you know: 64% of community water systems in the United States experienced "
     "at least one upstream wildfire between 1984 and 2022. (Source: Science Direct)",
@@ -289,7 +289,7 @@ def cached_utilities():
 
 @st.cache_resource
 def cached_wildfires():
-    """Cache wildfire selector rows used by Search by wildfire."""
+    """Cache wildfire selector rows used by Search by Wildfire."""
     return cached_catalog(CATALOG_CACHE_VERSION).list_wildfires()
 
 
@@ -554,6 +554,9 @@ def _render_dashboard() -> None:
             padding-top: 0.15rem;
             padding-bottom: 0.15rem;
         }
+        .st-key-case_study_metrics [data-testid="stMetricLabel"] p {
+            white-space: normal;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -575,8 +578,8 @@ def _render_dashboard() -> None:
             "View",
             options=[
                 "Search by Case Study",
-                "Search by utility",
-                "Search by wildfire",
+                "Search by Utility",
+                "Search by Wildfire",
                 "General Insights",
             ],
             horizontal=True,
@@ -614,7 +617,7 @@ def _render_dashboard() -> None:
         overlay_id = "overview"
         if include_header:
             with controls_area:
-                st.subheader("Map layers")
+                st.subheader("Map Layers")
         cached_viewport = shared_map.overlay_viewport(overlay_id)
         if cached_viewport is not None:
             center, zoom = cached_viewport
@@ -643,13 +646,13 @@ def _render_dashboard() -> None:
             render_general_insights(catalog)
         # Keep the iframe mounted, but do not rebuild statewide overlays.
         shared_map.park()
-    elif view_mode == "Search by utility":
+    elif view_mode == "Search by Utility":
         # This view queries fires by overlap pair, so it never needs the full
         # 8,920-row wildfire list that the single-fire selector relies on.
         render_case_study_view(
             catalog, cached_utilities(), slots, shared_map, show_overview
         )
-    elif view_mode == "Search by wildfire":
+    elif view_mode == "Search by Wildfire":
         render_fire_view(
             catalog,
             cached_wildfires(),
@@ -691,9 +694,14 @@ def _render_case_study_home(
     selected_utility = next(
         utility for utility in utilities if utility.utility_id == utility_id
     )
+    selected_case_study = next(
+        case_study for case_study in available_case_studies if case_study.utility_id == utility_id
+    )
     with slots.controls:
-        st.markdown(f"## {selected_utility.name} ({selected_utility.state})")
-        st.subheader("Utility and wildfire map")
+        st.markdown(
+            f"## {selected_case_study.utility_name} ({selected_case_study.utility_state})"
+        )
+        st.subheader("Utility and Wildfire Map")
     overlay_id = f"case:{utility_id}"
     case_study_costs = cached_case_study_costs(utility_id)
     cached_viewport = shared_map.overlay_viewport(overlay_id)
@@ -728,7 +736,7 @@ def _render_case_study_home(
             # cannot drift from the rows and charts shown below it.
             total_impact_value = total_wildfire_cost(case_study_costs)
             st.metric(
-                "Total economic impact from wildfires",
+                "Total Economic Impact from Wildfires (2026 USD)",
                 (
                     f"${total_impact_value:,.0f}"
                     if total_impact_value is not None
@@ -742,24 +750,32 @@ def _render_case_study_home(
                 ),
             )
 
-            pre_fire_revenue = cached_utility_metric(
-                utility_id,
-                "pre_fire_annual_operating_revenue",
-            )
-            st.metric(
-                "Pre-Fire Annual Operating Revenue",
+            master_id = case_study_costs[0].master_case_study_id
+            master_entry = next(
                 (
-                    f"${pre_fire_revenue.value:,.0f}"
-                    if pre_fire_revenue is not None
-                    and pre_fire_revenue.value is not None
-                    else "Data not yet available"
+                    entry for entry in catalog.list_case_study_master()
+                    if entry.case_study_id == master_id
                 ),
-            )
+                None,
+            ) if master_id else None
+            if master_entry:
+                render_master_revenue(master_entry, cached_storage())
+            else:
+                pre_fire_revenue = cached_utility_metric(
+                    utility_id, "pre_fire_annual_operating_revenue"
+                ) if not master_id else None
+                st.metric(
+                    "Pre-Fire Annual Operating Revenue",
+                    f"${pre_fire_revenue.value:,.0f}"
+                    if pre_fire_revenue and pre_fire_revenue.value is not None
+                    else "Data not yet available",
+                )
     with slots.below:
         render_economic_impact_data(
             case_study_costs,
             cached_storage(),
             utility_id,
+            master_entry=master_entry,
         )
 
 

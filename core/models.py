@@ -89,14 +89,15 @@ class CaseStudyCost:
     start_year: int
     end_year: int
     description: str
-    raw_cost: float
-    inflation_adjusted_cost: float
+    raw_cost: float | None
+    inflation_adjusted_cost: float | None
     contributing_fires: str
     source: str
     method: str
     degree_of_causation: str
     description_and_notes: str
     extra_fields_json: str = ""
+    master_case_study_id: str | None = None
 
 
 @dataclass(frozen=True)

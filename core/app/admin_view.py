@@ -12,12 +12,19 @@ import streamlit as st
 from core.admin_data import (
     AdminWriteResult,
     replace_case_study_costs,
+    upsert_case_study_master,
     upsert_case_study_point_utility,
     upsert_pair_summary,
     upsert_scalar_metric,
     upsert_utility_scalar_metric,
+    utility_id_from_name,
 )
 from core.case_study_costs import CaseStudyCSVError, parse_case_study_csv
+from core.case_study_master import (
+    US_STATE_ABBREVIATIONS,
+    CaseStudyMasterEntry,
+    parse_case_study_master,
+)
 from core.catalog import Catalog
 from core.models import CaseStudy, MetricDefinition, Utility, Wildfire
 from core.settings import settings
@@ -26,62 +33,6 @@ from core.storage import is_gcs_auth_error
 T = TypeVar("T")
 # Called with the names of the tables an admin write just republished.
 RefreshCallback = Callable[[tuple[str, ...]], None]
-
-# Postal abbreviations for the 50 states plus DC; searchable in the admin selectbox.
-US_STATE_ABBREVIATIONS = (
-    "AL",
-    "AK",
-    "AZ",
-    "AR",
-    "CA",
-    "CO",
-    "CT",
-    "DC",
-    "DE",
-    "FL",
-    "GA",
-    "HI",
-    "ID",
-    "IL",
-    "IN",
-    "IA",
-    "KS",
-    "KY",
-    "LA",
-    "ME",
-    "MD",
-    "MA",
-    "MI",
-    "MN",
-    "MS",
-    "MO",
-    "MT",
-    "NE",
-    "NV",
-    "NH",
-    "NJ",
-    "NM",
-    "NY",
-    "NC",
-    "ND",
-    "OH",
-    "OK",
-    "OR",
-    "PA",
-    "RI",
-    "SC",
-    "SD",
-    "TN",
-    "TX",
-    "UT",
-    "VT",
-    "VA",
-    "WA",
-    "WV",
-    "WI",
-    "WY",
-)
-
 
 def _configured_password() -> str:
     if settings.ember_admin_password:
@@ -339,25 +290,65 @@ def _render_pair_summary_form(
             _show_write_result(result, refresh)
 
 
+def _render_case_study_master_form(refresh: RefreshCallback) -> None:
+    st.subheader("Step 1 · Upload the master sheet")
+    with st.form("admin_case_study_master"):
+        uploaded_file = st.file_uploader("Master_Data_Sheet CSV", type=["csv"])
+        submitted = st.form_submit_button("Save master data")
+    if not submitted:
+        return
+    if uploaded_file is None:
+        st.error("Choose the CSV exported from the Master_Data_Sheet tab.")
+        return
+    try:
+        entries = parse_case_study_master(uploaded_file.getvalue())
+    except CaseStudyCSVError as exc:
+        st.error(str(exc))
+        return
+    result = _attempt_write(lambda: upsert_case_study_master(entries))
+    if result is not None:
+        _show_write_result(
+            result, refresh,
+            detail=f"Saved master data for {len(entries)} case studies. Open Case study costs to upload a case-study CSV.",
+        )
+
+
 def _render_case_study_cost_form(
     utilities: list[Utility],
     case_studies: list[CaseStudy],
     refresh: RefreshCallback,
+    master_entries: list[CaseStudyMasterEntry],
+    master_links: dict[str, str],
 ) -> None:
-    st.subheader("Case Study Cost Data")
+    st.subheader("Step 2 · Upload case-study cost data")
+    st.caption("For a new case study, first upload Master_Data_Sheet in the Case study master tab.")
     st.caption(
         "Upload a CSV to replace the raw economic-impact rows for one utility. "
         "Source PDFs must be stored in `case_studies/` with names matching the Source "
-        "column. A Source entry may also be a path inside that folder or a web link."
+        "column. A Source entry may also be a path inside that folder or a web link. "
+        "Use `[Report title](https://example.org/report)` to give a web link a label."
     )
     st.caption(
         "All uploaded columns are preserved. EMBER only needs a recognizable year "
         "column and cost/value column for the economic-impact chart. In `Years "
         "Incurred`, enter multiple years as a quoted, comma-separated list such as "
-        "`\"2021, 2022, 2023\"`."
+        "`\"2021, 2022, 2023\"`. Fill in every amount cell. Cost years must fall "
+        "within the study interval for case studies linked to the master sheet."
     )
     utility_labels = _utility_options(utilities)
     existing_utility_ids = {case_study.utility_id for case_study in case_studies}
+    master_options = {
+        f"{entry.case_study_id} · {entry.utility_name} ({entry.state})": entry
+        for entry in master_entries
+    }
+    master_label = st.selectbox(
+        "Case study from Master_Data_Sheet",
+        list(master_options),
+        index=None,
+        key="admin_case_study_master_entry",
+    )
+    master_entry = master_options.get(master_label)
+    master_id = master_entry.case_study_id if master_entry else None
     location_mode = st.radio(
         "Utility location",
         (
@@ -366,8 +357,8 @@ def _render_case_study_cost_form(
         ),
         key="admin_case_study_location_mode",
         help=(
-            "If the case-study utility is not in the dropdown, enter a name and "
-            "map coordinates. EMBER will place a point at that location."
+            "For a utility outside the catalog, EMBER uses the master sheet name "
+            "and state and places a point at the coordinates you enter."
         ),
     )
     using_coordinates = location_mode.startswith("Enter coordinates")
@@ -378,15 +369,13 @@ def _render_case_study_cost_form(
     longitude = None
     utility = None
     if using_coordinates:
+        if master_entry is None:
+            st.info("Upload Master_Data_Sheet and choose its case study to enter coordinates.")
+            return
         st.caption("This utility is not in the EMBER catalog. Enter a map point instead.")
-        custom_name = st.text_input("Utility name", key="admin_case_study_custom_name")
-        custom_state = st.selectbox(
-            "State",
-            US_STATE_ABBREVIATIONS,
-            index=None,
-            placeholder="Select a state",
-            key="admin_case_study_custom_state",
-        )
+        custom_name = master_entry.utility_name
+        custom_state = master_entry.state
+        st.write(f"{custom_name} ({custom_state})")
         latitude = st.number_input(
             "Latitude",
             min_value=-90.0,
@@ -406,15 +395,24 @@ def _render_case_study_cost_form(
             key="admin_case_study_longitude",
         )
     else:
+        # A newly selected master row must never inherit a different utility's selection.
+        utility_key = f"admin_case_study_utility_{master_id}" if master_id else "admin_case_study_utility"
+        matching_utility_id = master_links.get(master_id) if master_id else None
+        default_index = next(
+            (index for index, item in enumerate(utility_labels.values())
+             if item.utility_id == matching_utility_id),
+            None if master_id or not utility_labels else 0,
+        )
         utility_label = st.selectbox(
             "Water utility",
             list(utility_labels),
-            key="admin_case_study_utility",
+            index=default_index,
+            key=utility_key,
         )
-        utility = utility_labels[utility_label]
-        if utility.utility_id in existing_utility_ids:
+        utility = utility_labels.get(utility_label)
+        if utility and utility.utility_id in existing_utility_ids:
             st.write(f"Replacing all existing case-study rows for **{utility.name}**.")
-        else:
+        elif utility:
             st.write(f"Creating a case study for **{utility.name}**.")
 
     with st.form("admin_case_study_costs"):
@@ -427,17 +425,41 @@ def _render_case_study_cost_form(
         st.error("Choose a CSV file to upload.")
         return
     if using_coordinates:
-        if not custom_name.strip():
-            st.error("Enter a utility name for the map point.")
-            return
-        if not custom_state:
-            st.error("Select a state.")
+        if custom_state not in US_STATE_ABBREVIATIONS:
+            st.error("Use a two-letter state code in the master sheet.")
             return
         if latitude is None or longitude is None:
             st.error("Enter both latitude and longitude.")
             return
+    if not using_coordinates and utility is None:
+        st.error("Choose a utility or enter coordinates.")
+        return
+    utility_id = (
+        utility_id_from_name(custom_name.strip()) if using_coordinates else utility.utility_id
+    )
+    if master_id is None and utility_id not in existing_utility_ids:
+        st.error("Upload Master_Data_Sheet and choose its case study before adding a new case study.")
+        return
+    if master_id and master_links.get(master_id, utility_id) != utility_id:
+        st.error(f"Case study {master_id} is already linked to another utility.")
+        return
+    if master_id and any(
+        linked_id != master_id and linked_utility == utility_id
+        for linked_id, linked_utility in master_links.items()
+    ):
+        st.error("This utility is already linked to a different case study.")
+        return
+    if master_entry is None:
+        master_entry = next(
+            (entry for entry in master_entries if master_links.get(entry.case_study_id) == utility_id),
+            None,
+        )
+    study_years = master_entry.study_years() if master_entry else None
+    if study_years is not None and not study_years:
+        st.error("Enter a valid study start and end year in Master_Data_Sheet before uploading costs.")
+        return
     try:
-        rows = parse_case_study_csv(uploaded_file.getvalue())
+        rows = parse_case_study_csv(uploaded_file.getvalue(), study_years=study_years)
     except CaseStudyCSVError as exc:
         st.error(str(exc))
         return
@@ -455,7 +477,9 @@ def _render_case_study_cost_form(
             return
         utility_id = mapped[0]
         result = _attempt_write(
-            lambda: replace_case_study_costs(utility_id=utility_id, rows=rows),
+            lambda: replace_case_study_costs(
+                utility_id=utility_id, rows=rows, master_case_study_id=master_id
+            ),
             context=(
                 f"The map point for `{utility_id}` was saved, but its cost rows were "
                 "not. Upload the CSV again once the problem below is resolved."
@@ -476,9 +500,10 @@ def _render_case_study_cost_form(
         )
         return
 
-    utility_id = utility.utility_id
     result = _attempt_write(
-        lambda: replace_case_study_costs(utility_id=utility_id, rows=rows)
+        lambda: replace_case_study_costs(
+            utility_id=utility_id, rows=rows, master_case_study_id=master_id
+        )
     )
     if result is None:
         return
@@ -514,12 +539,17 @@ def render_admin_view(
     utilities = catalog.list_utilities()
     wildfires = catalog.list_wildfires()
     case_studies = catalog.list_case_studies()
-    scalar_tab, costs_tab, pair_tab = st.tabs(
-        ["Scalar metrics", "Case study costs", "Pair summaries"]
+    scalar_tab, master_tab, costs_tab, pair_tab = st.tabs(
+        ["Scalar metrics", "Case study master", "Case study costs", "Pair summaries"]
     )
     with scalar_tab:
         _render_scalar_metric_form(utilities, wildfires, metrics, refresh)
+    with master_tab:
+        _render_case_study_master_form(refresh)
     with costs_tab:
-        _render_case_study_cost_form(utilities, case_studies, refresh)
+        _render_case_study_cost_form(
+            utilities, case_studies, refresh,
+            catalog.list_case_study_master(), catalog.case_study_master_links(),
+        )
     with pair_tab:
         _render_pair_summary_form(utilities, wildfires, refresh)

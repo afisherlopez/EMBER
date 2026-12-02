@@ -90,7 +90,7 @@ def _render_overlap_chart(
     x = np.asarray(years, dtype=float)
     y = np.asarray(values, dtype=float)
     fig, ax = plt.subplots(figsize=(6, 3.2))
-    ax.bar(x, y, width=0.8, color="#d62728", alpha=0.75, label="Overlap area")
+    ax.bar(x, y, width=0.8, color="#d62728", alpha=0.75, label="Overlap Area")
     if len(years) >= 2:
         slope, intercept = np.polyfit(x, y, 1)
         ax.plot(
@@ -100,7 +100,7 @@ def _render_overlap_chart(
             linewidth=2,
             label=f"Trend ({slope:+.2f} km²/yr)",
         )
-    ax.set_xlabel("Ignition year")
+    ax.set_xlabel("Fiscal Year of Ignition")
     ax.set_ylabel("Overlap (km²)")
     ax.set_ylim(bottom=0)
     ax.margins(x=0.01)
@@ -171,7 +171,7 @@ def _build_map_groups(
         feature_groups.append(source_group)
 
     shown = fires[:MAX_PERIMETERS_ON_MAP]
-    fire_group = folium.FeatureGroup(name=f"Intersecting wildfires ({len(shown)})")
+    fire_group = folium.FeatureGroup(name=f"Intersecting Wildfires ({len(shown)})")
     for fire in shown:
         geometry = json.loads(fire.geometry_geojson)
         if fire.impact_basis and fire.impact_basis != "source_area":
@@ -200,13 +200,13 @@ def render_case_study_view(
 ) -> None:
     """Render the 'select a utility + year range -> intersecting wildfires' view."""
     with slots.controls:
-        st.subheader("Wildfires intersecting a utility's source or service area")
+        st.subheader("Wildfires Intersecting a Utility’s Source or Service Area")
 
         utility_states = sorted({u.state for u in utilities})
         state_col, control_col, year_col = st.columns([1, 2, 3])
         with state_col:
             utility_state_filter = st.selectbox(
-                "Utility state filter", ["All"] + utility_states, index=0
+                "Utility State Filter", ["All"] + utility_states, index=0
             )
 
         filtered_utilities = utilities
@@ -216,7 +216,7 @@ def render_case_study_view(
         utility_map = {f"{u.name} ({u.state})": u.utility_id for u in filtered_utilities}
         with control_col:
             utility_label = st.selectbox(
-                "Water utility",
+                "Water Utility",
                 options=list(utility_map.keys()),
                 index=None,
                 placeholder="Select utility",
@@ -234,7 +234,7 @@ def render_case_study_view(
                 st.caption(f"Only year {min_year} is available in the data.")
             else:
                 year_range = st.slider(
-                    "Ignition year range",
+                    "Ignition Year Range",
                     min_value=min_year,
                     max_value=max_year,
                     value=(max(min_year, max_year - 25), max_year),
@@ -285,7 +285,7 @@ def render_case_study_view(
     with slots.panel:
         if sources:
             render_utility_sources(sources, compact=True)
-        st.subheader("Intersecting wildfires")
+        st.subheader("Intersecting Wildfires")
 
         if not fires:
             if utility.state == "CA":
@@ -373,5 +373,5 @@ def render_case_study_view(
             hide_index=True,
         )
         if utility.state != "CA" and source_area_geojson is not None:
-            st.markdown("**Overlap area over time**")
+            st.markdown("**Overlap Area over Time**")
             _render_overlap_chart(fires, year_range[0], year_range[1])

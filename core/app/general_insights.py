@@ -37,7 +37,7 @@ def _render_area_chart(
             {
                 "Year": year,
                 value_field: value,
-                "5-year rolling average (acres)": rolling_average,
+                "5-Year Rolling Average (acres)": rolling_average,
             }
         )
     st.vega_lite_chart(
@@ -56,7 +56,7 @@ def _render_area_chart(
                             "type": "quantitative",
                             "axis": {
                                 "format": "d",
-                                "title": "Wildfire ignition year",
+                                "title": "Fiscal Year of Wildfire Ignition",
                             },
                         },
                         "y": {
@@ -66,12 +66,12 @@ def _render_area_chart(
                             "scale": {"zero": True},
                         },
                         "color": {
-                            "datum": "Annual area",
+                            "datum": "Annual Area",
                             "type": "nominal",
                             "scale": {
                                 "domain": [
-                                    "Annual area",
-                                    "5-year rolling average",
+                                    "Annual Area",
+                                    "5-Year Rolling Average",
                                 ],
                                 "range": ["#111827", "#dc2626"],
                             },
@@ -85,6 +85,7 @@ def _render_area_chart(
                                 "field": "Year",
                                 "type": "quantitative",
                                 "format": "d",
+                                "title": "Fiscal Year",
                             },
                             {
                                 "field": value_field,
@@ -92,7 +93,7 @@ def _render_area_chart(
                                 "format": ",.2f",
                             },
                             {
-                                "field": "5-year rolling average (acres)",
+                                "field": "5-Year Rolling Average (acres)",
                                 "type": "quantitative",
                                 "format": ",.2f",
                             },
@@ -110,16 +111,16 @@ def _render_area_chart(
                             "type": "quantitative",
                         },
                         "y": {
-                            "field": "5-year rolling average (acres)",
+                            "field": "5-Year Rolling Average (acres)",
                             "type": "quantitative",
                         },
                         "color": {
-                            "datum": "5-year rolling average",
+                            "datum": "5-Year Rolling Average",
                             "type": "nominal",
                             "scale": {
                                 "domain": [
-                                    "Annual area",
-                                    "5-year rolling average",
+                                    "Annual Area",
+                                    "5-Year Rolling Average",
                                 ],
                                 "range": ["#111827", "#dc2626"],
                             },
@@ -133,9 +134,10 @@ def _render_area_chart(
                                 "field": "Year",
                                 "type": "quantitative",
                                 "format": "d",
+                                "title": "Fiscal Year",
                             },
                             {
-                                "field": "5-year rolling average (acres)",
+                                "field": "5-Year Rolling Average (acres)",
                                 "type": "quantitative",
                                 "format": ",.2f",
                             },
@@ -162,8 +164,8 @@ def render_general_insights(catalog: Catalog) -> None:
         for year, area_km2 in _memo("burned", catalog.list_yearly_burned_area)
     }
     _render_area_chart(
-        title="Burned area over time",
-        value_field="Burned area (acres)",
+        title="Burned Area over Time",
+        value_field="Burned Area (acres)",
         yearly_totals=burned_totals,
         year_bounds=year_bounds,
     )
@@ -180,8 +182,8 @@ def render_general_insights(catalog: Catalog) -> None:
     }
     if intersected_totals:
         _render_area_chart(
-            title="Intersected area over time",
-            value_field="Intersected area (acres)",
+            title="Intersected Area over Time",
+            value_field="Intersected Area (acres)",
             yearly_totals=intersected_totals,
             year_bounds=year_bounds,
         )
@@ -196,12 +198,12 @@ def render_general_insights(catalog: Catalog) -> None:
     state_charts = (
         (
             washington_col,
-            "Washington intersected area over time",
+            "Washington Intersected Area over Time",
             "WA",
         ),
         (
             oregon_col,
-            "Oregon intersected area over time",
+            "Oregon Intersected Area over Time",
             "OR",
         ),
     )
@@ -217,7 +219,7 @@ def render_general_insights(catalog: Catalog) -> None:
             if state_totals:
                 _render_area_chart(
                     title=title,
-                    value_field="Intersected area (acres)",
+                    value_field="Intersected Area (acres)",
                     yearly_totals=state_totals,
                     year_bounds=year_bounds,
                 )

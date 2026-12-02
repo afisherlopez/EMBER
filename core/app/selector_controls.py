@@ -18,7 +18,7 @@ def render_case_study_selector(case_studies: list[CaseStudy]) -> str | None:
         for case_study in case_studies
     }
     selected_label = st.selectbox(
-        "Choose a case study",
+        "Choose a Case Study",
         options=list(options),
         index=None,
         placeholder="Select a utility case study",

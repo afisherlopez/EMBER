@@ -16,7 +16,7 @@ def render_utility_sources(
     if not sources:
         return
 
-    st.subheader("Surface water sources")
+    st.subheader("Surface Water Sources")
     st.caption(
         "Includes direct sources and upstream sources. Blue map points are approximate access locations "
         "from the original dataset (see below for source) "

@@ -15,8 +15,10 @@ import duckdb
 from google.cloud import storage as gcs_storage
 
 from core.case_study_costs import CaseStudyCostInput
+from core.case_study_master import CASE_STUDY_MASTER_TABLE, CaseStudyMasterEntry
 from core.models import UTILITY_METRIC_SCOPE_ID
 from core.settings import settings
+from core.storage import get_storage
 
 
 @dataclass(frozen=True)
@@ -313,10 +315,42 @@ def upsert_pair_summary(
     )
 
 
+def upsert_case_study_master(entries: list[CaseStudyMasterEntry]) -> AdminWriteResult:
+    """Save imported master rows by case-study ID."""
+    table = CASE_STUDY_MASTER_TABLE
+    with tempfile.TemporaryDirectory(prefix="ember_admin_case_study_master_") as tmp:
+        out = Path(tmp) / "master.parquet"
+        with duckdb.connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE edited (
+                    case_study_id VARCHAR PRIMARY KEY,
+                    utility_name VARCHAR,
+                    state VARCHAR,
+                    pre_fire_revenue DOUBLE,
+                    fields_json VARCHAR
+                )
+                """
+            )
+            if get_storage().exists(f"tables/{table}.parquet"):
+                source = _read_table_to_temp(table, Path(tmp))
+                conn.execute("INSERT INTO edited SELECT * FROM read_parquet(?)", [str(source)])
+            conn.executemany(
+                "INSERT OR REPLACE INTO edited VALUES (?, ?, ?, ?, ?)",
+                [
+                    (row.case_study_id, row.utility_name, row.state, row.pre_fire_revenue, row.fields_json)
+                    for row in entries
+                ],
+            )
+            conn.execute(f"COPY edited TO '{out.as_posix()}' (FORMAT PARQUET)")
+        return _backup_and_publish(table, out)
+
+
 def replace_case_study_costs(
     *,
     utility_id: str,
     rows: list[CaseStudyCostInput],
+    master_case_study_id: str | None = None,
 ) -> AdminWriteResult:
     """Replace all raw economic-impact rows for one utility."""
     with tempfile.TemporaryDirectory(prefix="ember_admin_case_study_costs_") as tmp:
@@ -337,7 +371,8 @@ def replace_case_study_costs(
                 method VARCHAR,
                 degree_of_causation VARCHAR,
                 description_and_notes VARCHAR,
-                extra_fields_json VARCHAR
+                extra_fields_json VARCHAR,
+                master_case_study_id VARCHAR
             )
             """
         )
@@ -373,6 +408,19 @@ def replace_case_study_costs(
                 if "extra_fields_json" in existing_columns
                 else "CAST(NULL AS VARCHAR)"
             )
+            master_column = (
+                "master_case_study_id"
+                if "master_case_study_id" in existing_columns
+                else "CAST(NULL AS VARCHAR)"
+            )
+            existing_link = conn.execute(
+                f"SELECT DISTINCT {master_column} FROM read_parquet(?) WHERE utility_id = ?",
+                [existing_path.as_posix(), utility_id],
+            ).fetchone()
+            if existing_link and existing_link[0]:
+                if master_case_study_id and master_case_study_id != existing_link[0]:
+                    raise ValueError(f"This utility is already linked to case study {existing_link[0]}.")
+                master_case_study_id = existing_link[0]
             conn.execute(
                 f"""
                 INSERT INTO edited
@@ -380,16 +428,21 @@ def replace_case_study_costs(
                     utility_id, item_type, start_year, end_year,
                     description, raw_cost, inflation_adjusted_cost,
                     contributing_fires, source, method, {degree_of_causation},
-                    description_and_notes, {extra_fields_json}
+                    description_and_notes, {extra_fields_json}, {master_column}
                 FROM read_parquet(?)
                 WHERE utility_id <> ?
                 """,
                 [existing_path.as_posix(), utility_id],
             )
 
+        if master_case_study_id and conn.execute(
+            "SELECT 1 FROM edited WHERE master_case_study_id = ? LIMIT 1",
+            [master_case_study_id],
+        ).fetchone():
+            raise ValueError(f"Case study {master_case_study_id} is already linked to another utility.")
         conn.executemany(
             """
-            INSERT INTO edited VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO edited VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 [
@@ -406,6 +459,7 @@ def replace_case_study_costs(
                     row.degree_of_causation,
                     row.description_and_notes,
                     row.extra_fields_json,
+                    master_case_study_id,
                 ]
                 for row in rows
             ],

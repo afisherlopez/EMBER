@@ -7,6 +7,7 @@ import io
 import json
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from core.models import CaseStudyCost
@@ -45,8 +46,8 @@ class CaseStudyCostInput:
     start_year: int
     end_year: int
     description: str
-    raw_cost: float
-    inflation_adjusted_cost: float
+    raw_cost: float | None
+    inflation_adjusted_cost: float | None
     contributing_fires: str
     source: str
     method: str
@@ -90,7 +91,7 @@ def _parse_year(value: str, column: str, row_number: int) -> int:
 
 def _parse_years_incurred(
     value: str, row_number: int, column: str = "Years Incurred"
-) -> tuple[int, int]:
+) -> list[int]:
     year_values = [item.strip() for item in value.split(",")]
     if not year_values or any(
         not re.fullmatch(r"\d{4}", item) for item in year_values
@@ -107,10 +108,11 @@ def _parse_years_incurred(
             f"Row {row_number}: years in `{column}` must be unique and "
             "listed in ascending order."
         )
-    return years[0], years[-1]
+    return years
 
 
-def _parse_money(value: str, column: str, row_number: int) -> float:
+def parse_money(value: str, column: str, row_number: int) -> float:
+    """Parse a finite numeric value from a CSV currency cell."""
     normalized = value.strip().replace("$", "").replace(",", "")
     is_parenthesized = normalized.startswith("(") and normalized.endswith(")")
     if is_parenthesized:
@@ -128,7 +130,9 @@ def _parse_money(value: str, column: str, row_number: int) -> float:
     return amount
 
 
-def parse_case_study_csv(data: bytes) -> list[CaseStudyCostInput]:
+def parse_case_study_csv(
+    data: bytes, *, study_years: range | None = None,
+) -> list[CaseStudyCostInput]:
     """Parse and validate one uploaded CSV using the published case-study schema."""
     try:
         text = data.decode("utf-8-sig")
@@ -176,6 +180,8 @@ def parse_case_study_csv(data: bytes) -> list[CaseStudyCostInput]:
             "Could not identify a cost column. Use `Inflation-Adjusted Value`, "
             "`Inflation-Adjusted Cost`, `Cost`, `Raw Value`, or `Raw Cost`."
         )
+    amount_aliases = {alias.casefold() for alias in COST_COLUMN_ALIASES}
+    amount_columns = [column for column in actual_columns if column.casefold() in amount_aliases]
 
     end_year_column = _find_column(actual_columns, ("End Year",))
     item_type_column = _find_column(actual_columns, ("Item Type",))
@@ -224,56 +230,47 @@ def parse_case_study_csv(data: bytes) -> list[CaseStudyCostInput]:
                     f"Row {row_number}: `End Year` cannot be earlier than `Start Year`."
                 )
         else:
-            start_year, end_year = _parse_years_incurred(
+            years = _parse_years_incurred(
                 _required_text(row, year_column, row_number),
                 row_number,
                 year_column,
             )
+            start_year, end_year = years[0], years[-1]
+        item_type = _optional_text(row, item_type_column) or "Cost"
+        if study_years is not None and item_type.casefold() == "cost" and (
+            start_year not in study_years or end_year not in study_years
+        ):
+            incurred = str(start_year) if start_year == end_year else f"{start_year}–{end_year}"
+            raise CaseStudyCSVError(
+                f"Row {row_number}: cost fiscal years {incurred} fall outside the "
+                f"study interval {study_years.start}–{study_years.stop - 1}."
+            )
         source = _optional_text(row, source_column)
-        for source_item in source.split(","):
+        for source_label, source_item in _source_entries(source):
             if not _is_safe_source(source_item):
                 raise CaseStudyCSVError(
-                    f"Row {row_number}: `Source` value `{source_item.strip()}` is not "
+                    f"Row {row_number}: `Source` value `{source_label}` is not "
                     "valid. Use a PDF name, a path inside `case_studies/` (for "
                     "example, `Pateros/Pateros_Report_2014`), or a web link. `..` "
                     "is not allowed."
                 )
-        raw_value = _optional_text(row, raw_value_column)
-        adjusted_value = _optional_text(row, adjusted_value_column)
-        selected_cost_value = (
-            _optional_text(row, cost_column) or adjusted_value or raw_value
-        )
-        if not selected_cost_value:
-            raise CaseStudyCSVError(
-                f"Row {row_number}: a cost/value entry is required."
+        amounts = {
+            column: _parse_cost_amount(
+                _required_text(row, column, row_number), column, row_number
             )
-        selected_cost = _parse_money(
-            selected_cost_value,
-            cost_column,
-            row_number,
-        )
-        raw_cost = (
-            _parse_money(raw_value, raw_value_column or cost_column, row_number)
-            if raw_value
-            else selected_cost
-        )
-        adjusted_cost = (
-            _parse_money(
-                adjusted_value,
-                adjusted_value_column or cost_column,
-                row_number,
-            )
-            if adjusted_value
-            else selected_cost
-        )
+            for column in amount_columns
+        }
+        selected_cost = amounts[cost_column]
         rows.append(
             CaseStudyCostInput(
-                item_type=_optional_text(row, item_type_column) or "Cost",
+                item_type=item_type,
                 start_year=start_year,
                 end_year=end_year,
                 description=_optional_text(row, summary_column),
-                raw_cost=raw_cost,
-                inflation_adjusted_cost=adjusted_cost,
+                raw_cost=amounts[raw_value_column] if raw_value_column else selected_cost,
+                inflation_adjusted_cost=(
+                    amounts[adjusted_value_column] if adjusted_value_column else selected_cost
+                ),
                 contributing_fires=_optional_text(row, fires_column),
                 source=source,
                 method=_optional_text(row, method_column),
@@ -291,6 +288,12 @@ def parse_case_study_csv(data: bytes) -> list[CaseStudyCostInput]:
     if not rows:
         raise CaseStudyCSVError("The CSV contains no data rows.")
     return rows
+
+
+def _parse_cost_amount(value: str, column: str, row_number: int) -> float | None:
+    if value.casefold() == "unspecified":
+        return None
+    return parse_money(value, column, row_number)
 
 
 def case_study_costs_to_csv(rows: list[CaseStudyCost]) -> bytes:
@@ -347,7 +350,7 @@ def yearly_cost_totals(rows: list[CaseStudyCost]) -> dict[int, float]:
     """Sum inflation-adjusted Cost rows by their start year."""
     totals: dict[int, float] = {}
     for row in rows:
-        if row.item_type.strip().casefold() != "cost":
+        if row.item_type.strip().casefold() != "cost" or row.inflation_adjusted_cost is None:
             continue
         totals[row.start_year] = (
             totals.get(row.start_year, 0.0) + row.inflation_adjusted_cost
@@ -359,7 +362,8 @@ def yearly_cost_breakdown(rows: list[CaseStudyCost]) -> list[dict[str, object]]:
     """Build yearly stacks where summed Cost is the total and other rows are components."""
     rows_by_year: dict[int, list[CaseStudyCost]] = {}
     for row in rows:
-        rows_by_year.setdefault(row.start_year, []).append(row)
+        if row.inflation_adjusted_cost is not None:
+            rows_by_year.setdefault(row.start_year, []).append(row)
 
     chart_rows: list[dict[str, object]] = []
     for year, year_rows in sorted(rows_by_year.items()):
@@ -447,9 +451,27 @@ def _has_full_wildfire_causation(row: CaseStudyCost) -> bool:
 
 
 def _allocated_row_amounts(row: CaseStudyCost) -> list[tuple[str, float]]:
+    if row.inflation_adjusted_cost is None:
+        return []
     fires = split_contributing_fires(row.contributing_fires)
     amount = row.inflation_adjusted_cost / len(fires)
     return [(fire, amount) for fire in fires]
+
+
+def _incurred_years(row: CaseStudyCost) -> list[int] | range:
+    """Recover the exact uploaded year list, or use the stored legacy interval."""
+    if row.start_year >= row.end_year:
+        return [row.start_year]
+    try:
+        fields = json.loads(row.extra_fields_json or "{}")
+        if isinstance(fields, dict):
+            column = _find_column(tuple(fields), YEAR_COLUMN_ALIASES)
+            value = fields.get(column) if column else None
+            if column and column.strip().casefold() != "start year" and isinstance(value, str):
+                return _parse_years_incurred(value, 0, column)
+    except (json.JSONDecodeError, CaseStudyCSVError):
+        pass
+    return range(row.start_year, row.end_year + 1)
 
 
 def yearly_wildfire_amounts(
@@ -457,7 +479,7 @@ def yearly_wildfire_amounts(
     *,
     item_type: str,
 ) -> list[dict[str, object]]:
-    """Aggregate fully attributable Cost or Aid rows by first year and wildfire."""
+    """Aggregate attributable amounts by fiscal year and wildfire, spreading costs and aid evenly."""
     totals: dict[tuple[int, str], float] = {}
     expected_type = item_type.strip().casefold()
     for row in rows:
@@ -465,9 +487,12 @@ def yearly_wildfire_amounts(
             continue
         if row.item_type.strip().casefold() != expected_type:
             continue
+        years = _incurred_years(row) if expected_type in {"cost", "aid"} else [row.start_year]
         for fire, amount in _allocated_row_amounts(row):
-            key = (row.start_year, fire)
-            totals[key] = totals.get(key, 0.0) + amount
+            yearly_amount = amount / len(years)
+            for year in years:
+                key = (year, fire)
+                totals[key] = totals.get(key, 0.0) + yearly_amount
 
     year_totals: dict[int, float] = {}
     for (year, _), amount in totals.items():
@@ -526,6 +551,35 @@ def is_source_url(value: str) -> bool:
     return value.strip().casefold().startswith(("http://", "https://"))
 
 
+_LABELED_SOURCE = re.compile(r"\s*\[([^\]\r\n]+)\]\(\s*(?=https?://)", re.IGNORECASE)
+
+
+def _source_entries(source: str) -> Iterator[tuple[str, str]]:
+    """Split comma-separated sources, allowing commas and parentheses in labeled links."""
+    remaining = source
+    while remaining:
+        match = _LABELED_SOURCE.match(remaining)
+        if match and match[1].strip():
+            depth = 1
+            for index in range(match.end(), len(remaining)):
+                char = remaining[index]
+                if char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            if depth == 0:
+                tail = remaining[index + 1:].lstrip()
+                if not tail or tail.startswith(","):
+                    yield match[1].strip(), remaining[match.end():index].strip()
+                    remaining = tail[1:]
+                    continue
+        entry, _, remaining = remaining.partition(",")
+        if entry.strip():
+            yield entry.strip(), entry.strip()
+
+
 def _source_path_parts(source: str) -> list[str]:
     """Split a stored-PDF Source entry into folder and file-name segments."""
     parts = [part.strip() for part in re.split(r"[\\/]+", source.strip())]
@@ -565,10 +619,7 @@ def source_pdf_references(source: str) -> list[tuple[str, str]]:
 
     The target is the web link itself for a URL, otherwise a PDF object key.
     """
-    references = []
-    for item in source.split(","):
-        label = item.strip()
-        if label:
-            target = label if is_source_url(label) else source_pdf_key(label)
-            references.append((label, target))
-    return references
+    return [
+        (label, target if is_source_url(target) else source_pdf_key(target))
+        for label, target in _source_entries(source)
+    ]
