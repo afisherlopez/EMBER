@@ -97,6 +97,8 @@ universe_domain = "googleapis.com"
 The `client_email`, `client_id`, certificate URL, and all other fields are copied
 verbatim from the downloaded service-account JSON. Do not add braces around values.
 
+After merging Python code changes, reboot the app in Community Cloud to load them in a fresh process.
+
 ## 4. Verify before retiring the old app
 
 Open the Streamlit URL and check:
