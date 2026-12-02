@@ -1,0 +1,3 @@
+[server]
+# Use a fresh process for deployed code changes so concurrent sessions keep their imports.
+fileWatcherType = "none"

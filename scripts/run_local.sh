@@ -42,4 +42,5 @@ done
 # Run the app in the foreground. Ctrl-C stops it and (via the trap) the tiler too.
 TILER_URL="http://localhost:${TILER_PORT}" \
   streamlit run core/app/streamlit_app.py \
-  --server.port "${APP_PORT}"
+  --server.port "${APP_PORT}" \
+  --server.fileWatcherType auto
