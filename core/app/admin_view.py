@@ -323,6 +323,11 @@ def _render_case_study_cost_form(
     st.subheader("Step 2 · Upload case-study cost data")
     st.caption("For a new case study, first upload Master_Data_Sheet in the Case study master tab.")
     st.caption(
+        "If a catalog utility already has a case study, select the new master-sheet "
+        "entry and choose **Enter coordinates (utility not on file)** to add it "
+        "separately. For example, use this for EWEB Electric if EWEB Water is already linked."
+    )
+    st.caption(
         "Upload a CSV to replace the raw economic-impact rows for one utility. "
         "Source PDFs must be stored in `case_studies/` with names matching the Source "
         "column. A Source entry may also be a path inside that folder or a web link. "

@@ -22,5 +22,6 @@ def render_case_study_selector(case_studies: list[CaseStudy]) -> str | None:
         options=list(options),
         index=None,
         placeholder="Select a utility case study",
+        key="case_study_selector",
     )
     return options.get(selected_label) if selected_label else None

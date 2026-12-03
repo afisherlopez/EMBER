@@ -674,20 +674,21 @@ class Catalog:
             ).fetchall()
         }
         master_links = self.case_study_master_links()
-        master_states = {
-            master_links[entry.case_study_id]: entry.state
+        master_by_utility = {
+            master_links[entry.case_study_id]: entry
             for entry in self.list_case_study_master()
-            if entry.case_study_id in master_links and entry.state in US_STATE_ABBREVIATIONS
+            if entry.case_study_id in master_links
         } if master_links else {}
-        case_studies = [
-            CaseStudy(
+        case_studies = []
+        for utility in self.list_utilities():
+            if utility.utility_id not in utility_ids:
+                continue
+            master = master_by_utility.get(utility.utility_id)
+            case_studies.append(CaseStudy(
                 utility.utility_id,
-                utility.name,
-                master_states.get(utility.utility_id, utility.state),
-            )
-            for utility in self.list_utilities()
-            if utility.utility_id in utility_ids
-        ]
+                master.utility_name if master else utility.name,
+                master.state if master and master.state in US_STATE_ABBREVIATIONS else utility.state,
+            ))
         return sorted(
             case_studies,
             key=lambda case_study: (
