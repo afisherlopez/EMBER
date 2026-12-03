@@ -462,6 +462,10 @@ def _render_dashboard() -> None:
             margin-top: 0 !important;
             margin-bottom: 0 !important;
         }
+        /* Inserting case-study charts must not anchor the viewport to content below them. */
+        .stMain:has(.st-key-case_study_selector) {
+            overflow-anchor: none;
+        }
         .st-key-below_map [data-testid="stHeading"]:first-child h3,
         .st-key-below_map [data-testid="stHeading"]:first-child {
             padding-top: 0.15rem;

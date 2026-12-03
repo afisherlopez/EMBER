@@ -594,8 +594,14 @@ def render_economic_impact_data(
     st.html("""
         <style>
           .st-key-economic_source_heading h3 { padding-bottom: 0; }
-          .st-key-economic_source_heading [data-testid="stMarkdownContainer"] p { margin: 0; }
-          .st-key-economic_source_heading [data-testid="stMarkdownContainer"] a,
+          .ember-economic-source-heading {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 0 1rem;
+          }
+          .ember-economic-source-heading h3 { margin: 0; padding-bottom: 0; }
+          .ember-economic-source-heading a,
           .st-key-economic_source_heading [data-testid="stDownloadButton"] button {
             color: var(--st-link-color, #4295e8);
             text-decoration: underline;
@@ -606,24 +612,27 @@ def render_economic_impact_data(
           }
         </style>
         """)
-    with st.container(
-        key="economic_source_heading", horizontal=True, vertical_alignment="bottom"
-    ):
-        st.subheader("Economic Impact Source Data", width="content")
-        if isinstance(storage, LocalStorage):
+    if isinstance(storage, LocalStorage):
+        with st.container(
+            key="economic_source_heading", horizontal=True, vertical_alignment="bottom"
+        ):
+            st.subheader("Economic Impact Source Data", width="content")
             if storage.exists(METHODS_PDF_KEY):
                 st.download_button(
-                    "How did we get these numbers?",
+                    "How do we get these numbers?",
                     data=storage.read_bytes(METHODS_PDF_KEY),
                     file_name="EMBER_Report_Methods.pdf",
                     mime="application/pdf",
                     type="tertiary",
                 )
-        else:
-            st.markdown(
-                f"[How did we get these numbers?]({storage.public_url_for(METHODS_PDF_KEY)})",
-                width="content",
-            )
+    else:
+        methods_url = escape(storage.public_url_for(METHODS_PDF_KEY), quote=True)
+        st.html(
+            '<div class="ember-economic-source-heading">'
+            '<h3 id="economic-impact-source-data">Economic Impact Source Data</h3>'
+            f'<a href="{methods_url}" target="_blank" rel="noopener noreferrer">'
+            'How do we get these numbers?</a></div>'
+        )
     _render_linked_table(rows, storage)
     st.download_button(
         "Download Source Data as CSV",
